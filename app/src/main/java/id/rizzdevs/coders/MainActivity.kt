@@ -2,18 +2,22 @@ package id.rizzdevs.coders
 
 import android.graphics.Typeface
 import android.os.Bundle
+import android.provider.DocumentsContract
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.*
 import androidx.activity.result.contract.ActivityResultContracts.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -65,15 +69,27 @@ private fun Header(title: String, actions: @Composable RowScope.() -> Unit = {})
 @Composable
 private fun Badge(name: String, folder: Boolean) {
     val ext = name.substringAfterLast('.', "").lowercase()
-    val color = when (ext) {
-        "js", "jsx", "json" -> Color(0xFFE5C07B)
-        "ts", "tsx", "css", "kt" -> Color(0xFF519ABA)
-        "html", "xml", "java", "rs" -> Color(0xFFE37933)
-        "py", "go", "md" -> Color(0xFF4EC9B0)
-        else -> Muted
+    val (label, color) = when (ext) {
+        "js", "jsx" -> "JS" to 0xFFE5C07B
+        "ts", "tsx" -> "TS" to 0xFF3178C6
+        "html", "htm" -> "<>" to 0xFFE37933
+        "css", "scss" -> "#" to 0xFF519ABA
+        "json" -> "{}" to 0xFFCBCB41
+        "py" -> "PY" to 0xFF4EC9B0
+        "php" -> "PHP" to 0xFF8993BE
+        "java" -> "J" to 0xFFCC6D2E
+        "kt", "kts" -> "KT" to 0xFFA97BFF
+        "rs" -> "RS" to 0xFFDEA584
+        "go" -> "GO" to 0xFF00ADD8
+        "md" -> "M↓" to 0xFF9CDCFE
+        "xml" -> "XML" to 0xFFE37933
+        else -> "≡" to 0xFF858585
     }
-    Text(if (folder) "▸" else ext.take(4).uppercase().ifEmpty { "≡" }, Modifier.width(40.dp),
-        color = if (folder) Ink else color, fontSize = if (folder) 18.sp else 11.sp, fontWeight = FontWeight.Bold)
+    val icon = if (folder) null else fileIcon(LocalContext.current, name)
+    if (icon != null) Image(icon, null, Modifier.padding(end = 8.dp).size(24.dp))
+    else Box(Modifier.padding(end = 8.dp).size(24.dp).background(if (folder) Color.Transparent else Color(color), RoundedCornerShape(4.dp)), Alignment.Center) {
+        Text(if (folder) "📁" else label, color = Side, fontSize = if (label.length > 2) 8.sp else 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+    }
 }
 
 @Composable
@@ -173,6 +189,13 @@ fun App(vm: MainViewModel = viewModel()) {
     }
 }
 
+private fun tabPath(tab: Tab, root: DocumentFile?): String {
+    val id = runCatching { DocumentsContract.getDocumentId(tab.uri) }.getOrNull() ?: return tab.name
+    val rootId = root?.let { runCatching { DocumentsContract.getDocumentId(it.uri) }.getOrNull() }
+    val path = if (rootId != null && id.startsWith("$rootId/")) id.removePrefix("$rootId/") else id.substringAfter(':')
+    return if ('/' in path) "/$path" else tab.name
+}
+
 private fun scheme() = SchemeDarcula().apply {
     mapOf(C.WHOLE_BACKGROUND to 0xFF1E1E1E, C.LINE_NUMBER_BACKGROUND to 0xFF1E1E1E, C.LINE_NUMBER to 0xFF858585,
         C.LINE_DIVIDER to 0xFF333333, C.CURRENT_LINE to 0xFF2A2A2A, C.SELECTED_TEXT_BACKGROUND to 0xFF264F78,
@@ -186,19 +209,31 @@ private fun ColumnScope.EditorPage(vm: MainViewModel, askClose: (Tab) -> Unit) {
     val tab = vm.current ?: return Text("Belum ada file terbuka", Modifier.padding(24.dp), color = Muted)
     var editor by remember { mutableStateOf<CodeEditor?>(null) }
     var cursor by remember(tab.uri) { mutableStateOf("Ln 1 : 1") }
+    val csv = tab.name.endsWith(".csv", true) || tab.name.endsWith(".tsv", true)
+    var table by remember(tab.uri) { mutableStateOf(csv) }
     Header(tab.name) {
-        Action("↶") { editor?.undo() }
-        Action("↷") { editor?.redo() }
+        if (csv) Action(if (table) "Teks" else "Tabel", Accent) { table = !table }
+        if (!table) {
+            Action("↶") { editor?.undo() }
+            Action("↷") { editor?.redo() }
+        }
         Action("Save", if (tab.dirty) Accent else Muted) { vm.save(tab) }
     }
     Row(Modifier.fillMaxWidth().background(Panel).horizontalScroll(rememberScrollState())) {
         vm.tabs.forEach { t ->
             Row(Modifier.background(if (t == tab) Bg else Panel), verticalAlignment = Alignment.CenterVertically) {
-                Action(t.name + if (t.dirty) " ●" else "", if (t == tab) Ink else Muted) { vm.current = t }
+                val duplicate = vm.tabs.count { it.name == t.name } > 1
+                Row(Modifier.height(48.dp).clickable { vm.current = t }.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Badge(t.name, false)
+                    Text((if (duplicate) tabPath(t, vm.folders.firstOrNull()) else t.name) + if (t.dirty) " ●" else "",
+                        color = if (t == tab) Ink else Muted, fontSize = 14.sp,
+                        fontStyle = if (duplicate) FontStyle.Italic else FontStyle.Normal)
+                }
                 Action("×", Muted) { if (t.dirty) askClose(t) else vm.close(t) }
             }
         }
     }
+    if (table) CsvTable(tab, Modifier.weight(1f)) else {
     key(tab.uri) {
         AndroidView(modifier = Modifier.weight(1f).fillMaxWidth(), factory = { context ->
             CodeEditor(context).apply {
@@ -220,6 +255,7 @@ private fun ColumnScope.EditorPage(vm: MainViewModel, askClose: (Tab) -> Unit) {
         listOf("{}", "()", "[]", "<>", ";", ":", "=", "=>", ".", ",", "'", "\"", "/", "_").forEach { s ->
             Action(s) { editor?.insertText(s, if (s in listOf("{}", "()", "[]", "<>")) 1 else s.length) }
         }
+    }
     }
     Row(Modifier.fillMaxWidth().background(Accent).padding(horizontal = 12.dp, vertical = 4.dp), Arrangement.SpaceBetween) {
         listOf(tab.name.substringAfterLast('.', "txt").uppercase(), "UTF-8", cursor).forEach { Text(it, color = Color.White, fontSize = 12.sp) }

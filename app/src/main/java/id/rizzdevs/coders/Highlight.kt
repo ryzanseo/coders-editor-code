@@ -22,11 +22,11 @@ private fun rules(ext: String): Regex {
         "html", "htm", "xml", "md" -> """<!--[\s\S]*?(?:-->|$)"""
         "py", "rb", "sh", "yml", "yaml", "toml", "env", "ps1", "dockerfile", "ini" -> """#[^\n]*"""
         "sql" -> """--[^\n]*|/\*[\s\S]*?(?:\*/|$)"""
-        "css", "scss", "json" -> """/\*[\s\S]*?(?:\*/|$)"""
+        "css", "scss", "json", "ipynb" -> """/\*[\s\S]*?(?:\*/|$)"""
         "txt", "log", "csv" -> """(?!)"""
         else -> """//[^\n]*|/\*[\s\S]*?(?:\*/|$)"""
     }
-    val tag = if (ext in listOf("html", "htm", "xml")) """</?[\w:-]+|/?>""" else """(?!)"""
+    val tag = if (ext in listOf("html", "htm", "xml", "svelte", "vue")) """</?[\w:-]+|/?>""" else """(?!)"""
     return Regex("""($comment)|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)|($tag)|\b(\d+(?:\.\d+)?)\b|([A-Za-z_]\w*)(\s*\()?""")
 }
 

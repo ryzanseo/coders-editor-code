@@ -13,6 +13,15 @@ jobs:
         with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.9' }
+      - name: Ambil ikon Material Icon Theme
+        run: |
+          npm pack material-icon-theme@5
+          tar xzf material-icon-theme-*.tgz
+          mkdir -p app/src/main/assets/icons
+          for n in file html javascript typescript react react_ts css sass less json jupyter python cpp hpp c h csharp php svelte vue kotlin java go rust ruby swift dart lua r database markdown document table xml yaml toml settings tune console powershell docker log image svg pdf zip gradle; do
+            cp "package/icons/$n.svg" app/src/main/assets/icons/ || echo "ikon $n tidak ada"
+          done
+          cp package/LICENSE app/src/main/assets/icons/ || true
       - run: gradle :app:assembleRelease
       - run: gh release create "$GITHUB_REF_NAME" app/build/outputs/apk/release/app-release.apk --title "Coders $GITHUB_REF_NAME" --generate-notes
         env:
