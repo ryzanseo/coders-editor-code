@@ -3,6 +3,7 @@ package id.rizzdevs.coders
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.compose.runtime.*
 import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.AndroidViewModel
@@ -13,12 +14,14 @@ import java.nio.ByteBuffer
 
 class Tab(val uri: Uri, val name: String, val content: Content) { var dirty by mutableStateOf(false) }
 
+class Node(val file: DocumentFile, val name: String, val dir: Boolean, val path: String)
+
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val resolver = app.contentResolver
     private val prefs = app.getSharedPreferences("coders", 0)
-    var folders by mutableStateOf(listOf<DocumentFile>())
-    var files by mutableStateOf(listOf<Pair<DocumentFile, Boolean>>())
-    var names by mutableStateOf(mapOf<Uri, String>())
+    var root by mutableStateOf<DocumentFile?>(null)
+    val children = mutableStateMapOf<String, List<Node>>()
+    var expanded by mutableStateOf(setOf<String>())
     val tabs = mutableStateListOf<Tab>()
     var current by mutableStateOf<Tab?>(null)
     var message by mutableStateOf<String?>(null)
@@ -33,22 +36,38 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun openFolder(uri: Uri) = io {
         resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
         prefs.edit().putString("root", uri.toString()).apply()
-        folders = listOfNotNull(DocumentFile.fromTreeUri(getApplication(), uri))
+        root = DocumentFile.fromTreeUri(getApplication(), uri)
+        expanded = emptySet()
+        children.clear()
         refresh()
     }
 
+    private fun list(dir: DocumentFile, path: String) = dir.listFiles()
+        .map { val n = it.name ?: "?"; Node(it, n, it.isDirectory, if (path.isEmpty()) n else "$path/$n") }
+        .sortedWith(compareBy<Node> { !it.dir }.thenBy { it.name.lowercase() })
+
     fun refresh() = io {
-        val dir = folders.lastOrNull() ?: return@io
+        val top = root ?: return@io
+        val open = expanded
         val result = withContext(Dispatchers.IO) {
-            dir.listFiles().map { Triple(it, it.isDirectory, it.name ?: "?") }
-                .sortedWith(compareBy({ !it.second }, { it.third.lowercase() }))
+            val map = hashMapOf("" to list(top, ""))
+            open.sortedBy { it.length }.forEach { path ->
+                map.values.flatten().find { it.dir && it.path == path }?.let { map[path] = list(it.file, path) }
+            }
+            map
         }
-        names = result.associate { it.first.uri to it.third }
-        files = result.map { it.first to it.second }
+        children.clear()
+        children.putAll(result)
     }
 
-    fun enter(dir: DocumentFile) { folders = folders + dir; files = emptyList(); refresh() }
-    fun up() { folders = folders.dropLast(1); refresh() }
+    fun visible(path: String = ""): List<Node> = children[path].orEmpty().flatMap {
+        if (it.dir && it.path in expanded) listOf(it) + visible(it.path) else listOf(it)
+    }
+
+    fun toggle(node: Node) {
+        if (node.path in expanded) expanded = expanded - node.path
+        else { expanded = expanded + node.path; refresh() }
+    }
 
     fun open(uri: Uri, name: String) = io {
         tabs.find { it.uri == uri }?.let { current = it; return@io }
@@ -82,16 +101,49 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun close(tab: Tab) { tabs.remove(tab); if (current == tab) current = tabs.lastOrNull() }
 
-    private fun change(op: (DocumentFile) -> Boolean) = io {
-        val dir = folders.lastOrNull() ?: return@io
-        check(withContext(Dispatchers.IO) { op(dir) }) { "Operasi ditolak penyedia file" }
+    fun create(path: String, folder: Boolean) = io {
+        var dir = root ?: error("Buka folder dulu")
+        val parts = path.split('/').map { it.trim() }.filter { it.isNotEmpty() }
+        require(parts.isNotEmpty() && parts.none { it == "." || it == ".." }) { "Path tidak valid" }
+        val made = withContext(Dispatchers.IO) {
+            parts.dropLast(1).forEach { part ->
+                val next = dir.findFile(part) ?: dir.createDirectory(part) ?: error("Gagal membuat folder $part")
+                require(next.isDirectory) { "$part bukan folder" }
+                dir = next
+            }
+            require(dir.findFile(parts.last()) == null) { "Nama sudah ada" }
+            (if (folder) dir.createDirectory(parts.last()) else dir.createFile("application/octet-stream", parts.last()))
+                ?: error("Penyedia file menolak")
+        }
+        expanded = expanded + (1 until parts.size).map { parts.take(it).joinToString("/") }
         refresh()
+        message = "Berhasil dibuat"
+        if (!folder) open(made.uri, parts.last())
     }
-    fun create(name: String, folder: Boolean) = change {
-        require(it.findFile(name) == null) { "Nama sudah ada" }
-        (if (folder) it.createDirectory(name) else it.createFile("application/octet-stream", name)) != null
+
+    private fun affected(node: Node): List<Tab> {
+        val id = DocumentsContract.getDocumentId(node.file.uri)
+        return tabs.filter {
+            val other = runCatching { DocumentsContract.getDocumentId(it.uri) }.getOrNull()
+            it.uri == node.file.uri || other == id || other?.startsWith("$id/") == true
+        }
     }
-    private fun requireClosed() = check(tabs.isEmpty()) { "Tutup semua tab dulu" }
-    fun rename(f: DocumentFile, name: String) = change { requireClosed(); f.renameTo(name) }
-    fun delete(f: DocumentFile) = change { requireClosed(); f.delete() }
+
+    fun rename(node: Node, name: String) = io {
+        val open = affected(node)
+        check(open.none { it.dirty }) { "Simpan file yang berubah dulu" }
+        check(withContext(Dispatchers.IO) { node.file.renameTo(name) }) { "Ganti nama ditolak" }
+        open.forEach { close(it) }
+        refresh()
+        message = "Nama diganti"
+    }
+
+    fun delete(node: Node) = io {
+        val open = affected(node)
+        check(withContext(Dispatchers.IO) { node.file.delete() }) { "Hapus ditolak penyedia file" }
+        open.forEach { close(it) }
+        expanded = expanded - node.path
+        refresh()
+        message = "Dihapus"
+    }
 }

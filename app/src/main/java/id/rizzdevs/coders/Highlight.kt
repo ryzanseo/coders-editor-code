@@ -6,6 +6,7 @@ import android.os.Looper
 import io.github.rosemoe.sora.lang.EmptyLanguage
 import io.github.rosemoe.sora.lang.analysis.AnalyzeManager
 import io.github.rosemoe.sora.lang.analysis.StyleReceiver
+import io.github.rosemoe.sora.lang.completion.CompletionPublisher
 import io.github.rosemoe.sora.lang.styling.MappedSpans
 import io.github.rosemoe.sora.lang.styling.Styles
 import io.github.rosemoe.sora.lang.styling.TextStyle
@@ -95,4 +96,9 @@ class SimpleHighlight(private val ext: String) : EmptyLanguage() {
     }
 
     override fun getAnalyzeManager(): AnalyzeManager = manager
+
+    override fun requireAutoComplete(content: ContentReference, position: CharPosition, publisher: CompletionPublisher, extraArguments: Bundle) {
+        val before = content.getLine(position.line).substring(0, position.column)
+        complete(ext, content.reference.toString(), before, publisher)
+    }
 }

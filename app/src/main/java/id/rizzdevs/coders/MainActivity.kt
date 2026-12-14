@@ -31,6 +31,9 @@ import io.github.rosemoe.sora.widget.CodeEditor
 import io.github.rosemoe.sora.widget.schemes.EditorColorScheme as C
 import io.github.rosemoe.sora.widget.schemes.SchemeDarcula
 
+import kotlinx.coroutines.delay
+import androidx.compose.ui.platform.LocalConfiguration
+
 private val Bg = Color(0xFF1E1E1E)
 private val Panel = Color(0xFF252526)
 private val Side = Color(0xFF181818)
@@ -93,90 +96,120 @@ private fun Badge(name: String, folder: Boolean) {
 }
 
 @Composable
+private fun Entry(title: String, detail: String, onClick: () -> Unit) {
+    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 14.dp)) {
+        Text(title, color = Accent, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        Text(detail, color = Muted, fontSize = 12.sp)
+    }
+    HorizontalDivider(color = Line)
+}
+
+@Composable
 fun App(vm: MainViewModel = viewModel()) {
-    var page by remember { mutableIntStateOf(0) }
-    var create by remember { mutableStateOf<Boolean?>(null) }
-    var renaming by remember { mutableStateOf<DocumentFile?>(null) }
-    var deleting by remember { mutableStateOf<DocumentFile?>(null) }
+    val wide = LocalConfiguration.current.screenWidthDp >= 600
+    var sidebar by remember { mutableStateOf(wide) }
+    var home by remember { mutableStateOf(true) }
+    var creating by remember { mutableStateOf<Boolean?>(null) }
+    var renaming by remember { mutableStateOf<Node?>(null) }
+    var deleting by remember { mutableStateOf<Node?>(null) }
     var closing by remember { mutableStateOf<Tab?>(null) }
     var input by remember { mutableStateOf("") }
-    val folderPicker = rememberLauncherForActivityResult(OpenDocumentTree()) { it?.let { u -> vm.openFolder(u); page = 1 } }
+    val folderPicker = rememberLauncherForActivityResult(OpenDocumentTree()) { it?.let { u -> vm.openFolder(u); home = false; sidebar = true } }
     val filePicker = rememberLauncherForActivityResult(OpenDocument()) {
-        it?.let { u -> vm.open(u, DocumentFile.fromSingleUri(vm.getApplication(), u)?.name ?: "file"); page = 2 }
+        it?.let { u -> vm.open(u, DocumentFile.fromSingleUri(vm.getApplication(), u)?.name ?: "file"); home = false; sidebar = wide }
     }
-    BackHandler(page != 0) { if (page == 2) page = 1 else if (vm.folders.size > 1) vm.up() else page = 0 }
+    fun ask(folder: Boolean, prefix: String = "") { input = prefix; creating = folder }
+    BackHandler(!home) { if (sidebar && !wide) sidebar = false else home = true }
+    LaunchedEffect(vm.message) { if (vm.message != null) { delay(2000); vm.message = null } }
 
-    Column(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
-        Column(Modifier.weight(1f)) {
-            when (page) {
-                0 -> Column(Modifier.padding(24.dp)) {
-                    Spacer(Modifier.height(24.dp))
-                    Text("CODERS", fontSize = 28.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
-                    Text("Your code. Anywhere.", color = Muted)
-                    Spacer(Modifier.height(32.dp))
-                    Button({ folderPicker.launch(null) }, Modifier.fillMaxWidth().height(48.dp), shape = MaterialTheme.shapes.small) { Text("Open Folder") }
-                    Spacer(Modifier.height(12.dp))
-                    OutlinedButton({ filePicker.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth().height(48.dp), shape = MaterialTheme.shapes.small) { Text("Open File") }
+    Box(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
+        if (home) Column(Modifier.fillMaxSize().padding(24.dp), Arrangement.Center) {
+            Text("</>", color = Accent, fontSize = 40.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+            Text("Coders", fontSize = 32.sp, fontWeight = FontWeight.Bold)
+            Text("Your code. Anywhere.", color = Muted)
+            Spacer(Modifier.height(32.dp))
+            if (vm.root != null) Entry("Lanjutkan", vm.root?.name ?: "") { home = false }
+            Entry("Open Folder", "Pilih workspace") { folderPicker.launch(null) }
+            Entry("Open File", "Buka satu file") { filePicker.launch(arrayOf("*/*")) }
+        } else Column(Modifier.fillMaxSize()) {
+            Header(vm.current?.name ?: vm.root?.name ?: "Coders") {
+                Action("⌂") { home = true }
+                Action("☰", if (sidebar) Accent else Ink) { sidebar = !sidebar }
+            }
+            Box(Modifier.weight(1f)) {
+                Row(Modifier.fillMaxSize()) {
+                    if (wide && sidebar) Spacer(Modifier.width(260.dp))
+                    Column(Modifier.weight(1f).fillMaxHeight()) { EditorPage(vm) { closing = it } }
                 }
-                1 -> {
-                    Header(vm.folders.lastOrNull()?.name?.uppercase() ?: "EXPLORER") {
-                        if (vm.folders.isNotEmpty()) {
-                            if (vm.folders.size > 1) Action("↑") { vm.up() }
-                            Action("↻") { vm.refresh() }
-                            Action("+ File", Accent) { input = ""; create = false }
-                            Action("+ Folder", Accent) { input = ""; create = true }
+                if (sidebar) {
+                    if (!wide) Box(Modifier.fillMaxSize().background(Color(0x99000000)).clickable { sidebar = false })
+                    Column(Modifier.width(260.dp).fillMaxHeight().background(Side)) {
+                        Header("EXPLORER") {
+                            if (vm.root != null) {
+                                Action("+📄") { ask(false) }
+                                Action("+📁") { ask(true) }
+                                Action("↻") { vm.refresh() }
+                            }
                         }
-                    }
-                    if (vm.folders.isEmpty()) Action("Open Folder", Accent) { folderPicker.launch(null) }
-                    LazyColumn(Modifier.fillMaxSize()) {
-                        items(vm.files, key = { it.first.uri.toString() }) { (f, isDir) ->
-                            val name = vm.names[f.uri] ?: "?"
-                            var menu by remember { mutableStateOf(false) }
-                            Row(Modifier.fillMaxWidth().clickable {
-                                if (isDir) vm.enter(f) else { vm.open(f.uri, name); page = 2 }
-                            }.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Badge(name, isDir)
-                                Text(name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Box {
-                                    Action("⋮", Muted) { menu = true }
-                                    DropdownMenu(menu, { menu = false }) {
-                                        DropdownMenuItem({ Text("Ganti nama") }, { menu = false; input = name; renaming = f })
-                                        DropdownMenuItem({ Text("Hapus") }, { menu = false; deleting = f })
+                        if (vm.root == null) Action("Open Folder", Accent) { folderPicker.launch(null) }
+                        LazyColumn(Modifier.fillMaxSize()) {
+                            items(vm.visible(), key = { it.file.uri.toString() }) { node ->
+                                var menu by remember { mutableStateOf(false) }
+                                Row(Modifier.fillMaxWidth().height(40.dp).clickable {
+                                    if (node.dir) vm.toggle(node) else { vm.open(node.file.uri, node.name); if (!wide) sidebar = false }
+                                }.padding(start = (8 + 14 * node.path.count { it == '/' }).dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(if (!node.dir) "" else if (node.path in vm.expanded) "▾" else "▸", Modifier.width(18.dp), color = Muted)
+                                    if (!node.dir) Badge(node.name, false)
+                                    Text(node.name, Modifier.weight(1f), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Box {
+                                        Text("⋮", Modifier.clickable { menu = true }.padding(horizontal = 14.dp, vertical = 8.dp), color = Muted)
+                                        DropdownMenu(menu, { menu = false }) {
+                                            if (node.dir) {
+                                                DropdownMenuItem({ Text("File baru di sini") }, { menu = false; ask(false, node.path + "/") })
+                                                DropdownMenuItem({ Text("Folder baru di sini") }, { menu = false; ask(true, node.path + "/") })
+                                            }
+                                            DropdownMenuItem({ Text("Ganti nama") }, { menu = false; input = node.name; renaming = node })
+                                            DropdownMenuItem({ Text("Hapus") }, { menu = false; deleting = node })
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
-                else -> EditorPage(vm) { closing = it }
             }
         }
-        vm.message?.let { Text(it, Modifier.fillMaxWidth().background(Line).clickable { vm.message = null }.padding(12.dp), fontSize = 12.sp) }
-        if (!(page == 2 && vm.current != null)) Row(Modifier.fillMaxWidth().background(Side)) {
-            listOf("Home", "Explorer", "Editor").forEachIndexed { i, label ->
-                Box(Modifier.weight(1f).height(52.dp).clickable { page = i }, Alignment.Center) {
-                    Text(label, color = if (page == i) Accent else Muted, fontSize = 12.sp)
-                }
-            }
+        vm.message?.let {
+            Text(it, Modifier.align(Alignment.TopEnd).padding(12.dp).widthIn(max = 260.dp)
+                .background(Color(0xFF333842), RoundedCornerShape(8.dp)).padding(horizontal = 16.dp, vertical = 12.dp), color = Color.White, fontSize = 13.sp)
         }
     }
 
-    val folder = create
-    val old = renaming
-    if (folder != null || old != null) {
-        val dismiss = { create = null; renaming = null }
-        AlertDialog(dismiss,
-            title = { Text(if (old != null) "Ganti nama" else if (folder == true) "Folder baru" else "File baru") },
-            text = { OutlinedTextField(input, { input = it }, singleLine = true) },
-            confirmButton = { TextButton({
-                if (input.isNotBlank()) { if (old != null) vm.rename(old, input.trim()) else vm.create(input.trim(), folder == true) }
-                dismiss()
-            }) { Text("OK") } },
-            dismissButton = { TextButton(dismiss) { Text("Batal") } })
+    creating?.let { folder ->
+        AlertDialog({ creating = null },
+            title = { Text(if (folder) "Folder baru" else "File baru") },
+            text = { Column {
+                OutlinedTextField(input, { input = it }, singleLine = true, label = { Text("Path, contoh: App/Lib/index.js") })
+                Text("Atau pilih folder:", Modifier.padding(top = 12.dp), color = Muted, fontSize = 12.sp)
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    (listOf("") + vm.visible().filter { it.dir }.map { it.path + "/" }).forEach { dir ->
+                        Action("/$dir", Accent) { input = dir + input.substringAfterLast('/') }
+                    }
+                }
+            } },
+            confirmButton = { TextButton({ vm.create(input, folder); creating = null }) { Text("Buat") } },
+            dismissButton = { TextButton({ creating = null }) { Text("Batal") } })
     }
-    deleting?.let { f ->
-        AlertDialog({ deleting = null }, title = { Text("Hapus ${vm.names[f.uri]}?") },
-            confirmButton = { TextButton({ vm.delete(f); deleting = null }) { Text("Hapus") } },
+    renaming?.let { node ->
+        AlertDialog({ renaming = null }, title = { Text("Ganti nama") },
+            text = { OutlinedTextField(input, { input = it }, singleLine = true) },
+            confirmButton = { TextButton({ if (input.isNotBlank()) vm.rename(node, input.trim()); renaming = null }) { Text("OK") } },
+            dismissButton = { TextButton({ renaming = null }) { Text("Batal") } })
+    }
+    deleting?.let { node ->
+        AlertDialog({ deleting = null }, title = { Text("Hapus ${node.name}?") },
+            text = { Text("Tidak bisa dibatalkan. Perubahan yang belum disimpan ikut hilang.") },
+            confirmButton = { TextButton({ vm.delete(node); deleting = null }) { Text("Hapus") } },
             dismissButton = { TextButton({ deleting = null }) { Text("Batal") } })
     }
     closing?.let { tab ->
@@ -225,7 +258,7 @@ private fun ColumnScope.EditorPage(vm: MainViewModel, askClose: (Tab) -> Unit) {
                 val duplicate = vm.tabs.count { it.name == t.name } > 1
                 Row(Modifier.height(48.dp).clickable { vm.current = t }.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Badge(t.name, false)
-                    Text((if (duplicate) tabPath(t, vm.folders.firstOrNull()) else t.name) + if (t.dirty) " ●" else "",
+                    Text((if (duplicate) tabPath(t, vm.root) else t.name) + if (t.dirty) " ●" else "",
                         color = if (t == tab) Ink else Muted, fontSize = 14.sp,
                         fontStyle = if (duplicate) FontStyle.Italic else FontStyle.Normal)
                 }
