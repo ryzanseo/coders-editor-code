@@ -18,6 +18,6 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("androidx.documentfile:documentfile:1.0.1")
-    implementation("io.github.rosemoe:editor:0.23.6")
+    implementation("io.github.Rosemoe.sora-editor:editor:0.23.6")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.3")
 }
